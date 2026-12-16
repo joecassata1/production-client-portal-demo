@@ -1,0 +1,29 @@
+// Every service here is on the Workers Free plan, so usage past the free limits fails instead of billing.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "client-portal-demo",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "client-portal-demo", "database_id": "<your-d1-database-id>", "migrations_dir": "prisma/migrations" }
+  ],
+  "routes": [{ "pattern": "example.com/client-portal*", "zone_name": "example.com" }],
+  // The portal's separate Workers, reached over RPC. Deploy them
+  // before this Worker when a binding is added (`npm run services:deploy`). Uploaded files
+  // live in the files service's KV namespace.
+  "services": [
+    { "binding": "PAYMENTS", "service": "client-portal-payments" },
+    { "binding": "FILES", "service": "client-portal-files" },
+    { "binding": "NOTIFICATIONS", "service": "client-portal-notifications" }
+  ],
+  "vars": {
+    "PORTAL_DEMO": "1",
+    "AUTH_GOOGLE_ID": "<your-google-oauth-client-id>",
+    "AUTH_URL": "https://example.com",
+    "ADMIN_EMAILS": "admin@example.com"
+  }
+  // Secrets (never committed): AUTH_SECRET, AUTH_GOOGLE_SECRET, set with `wrangler secret put -c wrangler.portal.jsonc`.
+  // Stripe keys belong to the payments service, not here (services/payments/wrangler.jsonc).
+}

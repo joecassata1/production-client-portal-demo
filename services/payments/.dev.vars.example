@@ -1,0 +1,4 @@
+# Stripe TEST-mode keys for the payments Worker. Copy to services/payments/.dev.vars (gitignored).
+# Live keys (sk_live_...) are refused in code.
+STRIPE_SECRET_KEY=sk_test_
+STRIPE_WEBHOOK_SECRET=whsec_

@@ -1,0 +1,48 @@
+{
+  "name": "client-portal",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "lint": "eslint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "openapi": "node scripts/openapi-json.mjs",
+    "portal:build": "npm run openapi && PORTAL_BUILD=1 prisma generate && PORTAL_BUILD=1 opennextjs-cloudflare build -c wrangler.portal.jsonc",
+    "portal:preview": "npm run portal:build && wrangler dev -c wrangler.portal.jsonc",
+    "portal:deploy": "npm run portal:build && wrangler deploy -c wrangler.portal.jsonc",
+    "portal:migrate": "wrangler d1 migrations apply client-portal-demo --remote -c wrangler.portal.jsonc",
+    "services:deploy": "wrangler deploy -c services/notifications/wrangler.jsonc && wrangler deploy -c services/payments/wrangler.jsonc && wrangler deploy -c services/files/wrangler.jsonc",
+    "portal:dev": "wrangler dev -c wrangler.portal.jsonc -c services/payments/wrangler.jsonc -c services/files/wrangler.jsonc -c services/notifications/wrangler.jsonc --port 8788"
+  },
+  "dependencies": {
+    "@auth/prisma-adapter": "^2.11.3",
+    "@opennextjs/cloudflare": "^1.20.6",
+    "@prisma/adapter-d1": "^6.19.3",
+    "@prisma/client": "^6.19.3",
+    "next": "^16.2.6",
+    "next-auth": "^5.0.0-beta.32",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "stripe": "22.6.2",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "^16.2.6",
+    "prisma": "^6.19.3",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.139.0",
+    "yaml": "2.9.1"
+  },
+  "overrides": {
+    "effect": "3.22.1",
+    "terser": "5.51.3"
+  }
+}

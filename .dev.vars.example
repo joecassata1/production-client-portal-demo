@@ -1,0 +1,6 @@
+# Local secrets for `npm run portal:dev`. Copy to .dev.vars (gitignored). Never commit real values.
+# Generate AUTH_SECRET with: openssl rand -base64 32
+AUTH_SECRET=
+AUTH_URL=http://localhost:8788
+# Optional: only needed to test Google sign-in locally.
+AUTH_GOOGLE_SECRET=

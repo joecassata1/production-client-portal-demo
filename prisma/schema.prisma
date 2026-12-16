@@ -1,0 +1,577 @@
+// The client portal's data. It runs on Cloudflare D1 (SQLite) through
+// Prisma's D1 adapter; migrations are the SQL files in prisma/migrations.
+//
+// Auth.js v5 requires the User/Account/Session/VerificationToken
+// tables. Everything else is the portal's own.
+
+generator client {
+  provider        = "prisma-client-js"
+  // Cloudflare Workers: run through the D1 driver adapter (no native engine). See OpenNext Prisma how-to.
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// -------- Auth.js v5 tables (do not rename fields) --------
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+
+  // Portal additions
+  firstName String?
+  lastName  String?
+  role      String  @default("COUPLE") // "COUPLE" | "ADMIN"
+
+  accounts         Account[]
+  sessions         Session[]
+  apiTokens        ApiToken[]
+  notifications    Notification[]
+  webhookEndpoints WebhookEndpoint[]
+  crewLinks        CrewLink[]
+  projectMembers   ProjectMember[]
+  invitedProjects  Project[]         @relation("ProjectInvitedBy")
+  uploadedFiles    ProjectFile[]     @relation("ProjectFileUploadedBy")
+  messages         Message[]         @relation("MessageAuthor")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// -------- Projects --------
+
+/// One wedding. Members (couple) get scoped access via ProjectMember.
+model Project {
+  id         String    @id @default(cuid())
+  title      String // e.g. "Teagan & Isaac"
+  eventDate  DateTime?
+  venueName  String?
+  venueCity  String?
+  guestCount Int?
+  status     String    @default("LEAD") // "LEAD" | "BOOKED" | "PLANNING" | "COMPLETED" | "CANCELED"
+  /// When set, the wedding is archived: hidden from the active admin
+  /// list and its couple members lose portal access. Admins still
+  /// reach it via /portal/admin/archive. Null = active.
+  archivedAt DateTime?
+
+  invitedById String?
+  invitedBy   User?   @relation("ProjectInvitedBy", fields: [invitedById], references: [id])
+
+  members        ProjectMember[]
+  details        WeddingDetails?
+  partyMembers   WeddingPartyMember[]
+  announcements  EventAnnouncement[]
+  playlistSongs  PlaylistSong[]
+  ceremonyMusic  CeremonyMusicEntry[]
+  lineDances     LineDance[]
+  itineraryItems ItineraryItem[]
+  files          ProjectFile[]
+  invoices       Invoice[]
+  milestones     Milestone[]
+  messages       Message[]
+  notifications  Notification[]
+  calendarFeed   CalendarFeed?
+  crewLinks      CrewLink[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// -------- Planning sheet --------
+// Modeled on the company's wedding planner spreadsheet, six tabs:
+//   General Info, Wedding Party Info, Events and Music Requests,
+//   Ceremony, Line Dances, Itinerary.
+
+/// 1:1 with Project — every field across the spreadsheet that's a
+/// single value (not a repeating row). Includes the question
+/// answers from the Wedding Party + Events + Ceremony tabs.
+model WeddingDetails {
+  id        String  @id @default(cuid())
+  projectId String  @unique
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // General Info tab
+  weddingDate           DateTime?
+  contactPhone          String?
+  contactEmail          String?
+  brideFirstName        String?
+  brideLastName         String?
+  groomFirstName        String?
+  groomLastName         String?
+  receptionVenueName    String?
+  receptionVenueAddress String?
+  ceremonyVenueName     String?
+  ceremonyVenueAddress  String?
+  venueManagerName      String?
+  venueManagerPhone     String?
+  venueManagerEmail     String?
+  photographerName      String?
+  photographerEmail     String?
+  videographerName      String?
+  videographerEmail     String?
+  guestCount            Int?
+  earliestArrival       String? // free-text time, e.g. "4:00 PM"
+  djArrival             String?
+  linenColor            String? // "BLACK" | "WHITE"
+  generalNotes          String?
+
+  // Wedding Party question
+  announceWeddingParty Boolean?
+
+  // Events & Music Requests questions
+  takeAudienceRequests Boolean?
+  cocktailGenre        String?
+  receptionGenres      String?
+  announceLastCall     Boolean?
+  announceShuttle      Boolean?
+  shuttleTimes         String? // free-text — shown when announceShuttle is yes
+  coupleAnnouncement   String?
+  miscDetails          String?
+
+  // Ceremony questions
+  ceremonyWalkOutOrder String?
+  ceremonyWirelessMic  Boolean?
+  ceremonyOutdoors     Boolean?
+  ceremonyOtherDetails String?
+
+  updatedAt DateTime @updatedAt
+}
+
+/// Wedding Party tab — one row per bridesmaid/groomsman pair.
+model WeddingPartyMember {
+  id             String  @id @default(cuid())
+  projectId      String
+  project        Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  bridesmaidName String?
+  groomsmanName  String?
+  title          String? // "Maid of Honor", "Ring Bearer", etc.
+  songName       String?
+  songArtist     String?
+  notes          String?
+  sortOrder      Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Events tab — DJ-announced moments with the people involved + song.
+/// Default events seeded on first visit: First Dance, Mother/Son,
+/// Father/Daughter, Cake Cutting, Bouquet Toss, Garter Toss. Couples
+/// can also add custom events.
+model EventAnnouncement {
+  id             String  @id @default(cuid())
+  projectId      String
+  project        Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Stable key for the default events ("FIRST_DANCE", "MOTHER_SON",
+  /// "FATHER_DAUGHTER", "CAKE", "BOUQUET", "GARTER") or "CUSTOM".
+  eventKey       String  @default("CUSTOM")
+  /// Used when eventKey === "CUSTOM" (overrides the default label).
+  customTitle    String?
+  /// Names of the people in this moment (e.g. mother + son's names).
+  peopleInvolved String?
+  songName       String?
+  songArtist     String?
+  notes          String?
+  sortOrder      Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One song in one of the user-maintained playlists from the
+/// Events & Music Requests tab.
+model PlaylistSong {
+  id         String  @id @default(cuid())
+  projectId  String
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Which list: "COCKTAIL_DINNER" | "RECEPTION_PLAYLIST" | "DO_NOT_PLAY"
+  listType   String
+  songName   String
+  songArtist String?
+  notes      String?
+  sortOrder  Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Ceremony tab music segments. Default segments: PRE_CEREMONY,
+/// PROCESSIONAL, BRIDAL_ENTRY, RECESSIONAL.
+model CeremonyMusicEntry {
+  id          String  @id @default(cuid())
+  projectId   String
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// "PRE_CEREMONY" | "PROCESSIONAL" | "BRIDAL_ENTRY" | "RECESSIONAL" | "CUSTOM"
+  segment     String  @default("CUSTOM")
+  customLabel String?
+  songName    String?
+  songArtist  String?
+  notes       String?
+  sortOrder   Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Line Dances tab. Seeded with the 14 standard line dances from the
+/// spreadsheet on first visit; couples can toggle `wanted` and add
+/// custom entries.
+model LineDance {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  wanted    Boolean @default(false)
+  /// Distinguish the pre-seeded defaults from couple-added ones.
+  isDefault Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Itinerary tab. Seeded with 30 half-hour slots from 9 AM to 12 AM
+/// on first visit; couples fill in `event` and `notes`. Time string
+/// is free-text so couples can add custom slots between defaults.
+model ItineraryItem {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  time      String
+  event     String?
+  notes     String?
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Per-project uploaded files. Contracts, vendor docs,
+/// invoices, photos, song lists. Bytes live on the VPS disk under
+/// `data/uploads/<projectId>/<storageKey>`; this row holds the
+/// metadata + access control.
+model ProjectFile {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  uploadedById String?
+  uploadedBy   User?   @relation("ProjectFileUploadedBy", fields: [uploadedById], references: [id])
+
+  /// Filename on disk — cuid + extension. Never exposes the original
+  /// name in the URL; the user-facing name lives in `name`.
+  storageKey String @unique
+  /// Original filename for display + Content-Disposition.
+  name       String
+  mimeType   String
+  sizeBytes  Int
+
+  createdAt DateTime @default(now())
+}
+
+/// Invoice for a wedding. Admin creates + manages; couple
+/// views read-only. Rendered as a print-styled HTML page (browser
+/// print-to-PDF) — no binary stored. Amounts are integer cents.
+model Invoice {
+  id        String    @id @default(cuid())
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Human-facing sequential number, shown as RS-0001.
+  number    Int
+  status    String    @default("DRAFT") // "DRAFT" | "SENT" | "PAID"
+  issuedAt  DateTime?
+  dueAt     DateTime?
+  notes     String?
+
+  lineItems InvoiceLineItem[]
+  payments  Payment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// A payment Stripe confirmed. Test mode only.
+/// stripeEventId is unique, so a redelivered event can't apply twice;
+/// stripeSessionId is unique, so two different events about the same
+/// Checkout Session can't either. Amounts are integer cents.
+model Payment {
+  id                    String   @id @default(cuid())
+  invoiceId             String
+  invoice               Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  stripeEventId         String   @unique
+  stripeSessionId       String   @unique
+  stripePaymentIntentId String?
+  amountCents           Int
+  currency              String
+  /// "APPLIED" (the invoice was marked Paid), "AMOUNT_MISMATCH" (Stripe's
+  /// amount isn't the invoice total), or "NOT_PAYABLE" (the invoice wasn't
+  /// Sent). Anything but APPLIED is money an admin needs to look at.
+  outcome               String
+  createdAt             DateTime @default(now())
+
+  @@index([invoiceId])
+}
+
+model InvoiceLineItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int     @default(1)
+  /// Unit price in integer cents to avoid float rounding.
+  unitCents   Int     @default(0)
+  sortOrder   Int     @default(0)
+
+  createdAt DateTime @default(now())
+}
+
+/// Couple-facing milestone on the wedding timeline.
+/// Admin-managed (deposit due, final payment, planning sheet due,
+/// day-of, etc.); couple views read-only.
+model Milestone {
+  id        String    @id @default(cuid())
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title     String
+  dueAt     DateTime?
+  done      Boolean   @default(false)
+  sortOrder Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One message in a project's thread. Both the couple and
+/// admin post; everyone on the project sees the whole thread. In-portal
+/// only — no email notifications in v1.
+model Message {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String?
+  author    User?   @relation("MessageAuthor", fields: [authorId], references: [id])
+  body      String
+  /// Fixed topic tag ("GENERAL" | "MUSIC" | "TIMELINE" | "BILLING" | "LOGISTICS").
+  category  String  @default("GENERAL")
+
+  createdAt DateTime @default(now())
+}
+
+/// Many-to-many between Users and Projects. A wedding can have
+/// multiple logins (bride, groom, planner) — every member sees the
+/// same Project.
+model ProjectMember {
+  id        String @id @default(cuid())
+  projectId String
+  userId    String
+  role      String @default("OWNER") // "OWNER" | "COLLABORATOR"
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+}
+
+// -------- Public API --------
+
+/// A personal API token (`Authorization: Bearer rsp_...`). It acts as its
+/// user, with that user's permissions. Only a SHA-256 hash is stored: the
+/// token itself is shown once, at creation. Revoking sets revokedAt.
+model ApiToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  tokenHash  String    @unique
+  /// The token's first characters ("rsp_AbCd"), so a list can show which is which.
+  prefix     String
+  expiresAt  DateTime
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Fixed-window request counters for rate limiting (lib/rate-limit.ts).
+/// One row per key (for example "api:ip:203.0.113.9" or "api:token:<id>"),
+/// updated in place, so the table never grows past the number of callers.
+model RateLimit {
+  key         String @id
+  /// Unix seconds at the start of the current window.
+  windowStart Int
+  count       Int
+}
+
+/// A notification in the portal's bell. The notifications
+/// service writes them (it decides who gets told); the app lists them and
+/// marks them read.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String?
+  project   Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// "message.created" | "invoice.sent" | "payment.received" | "milestone.due"
+  type      String
+  title     String
+  body      String?
+  /// Where it leads in the portal, for this recipient.
+  href      String?
+  readAt    DateTime?
+  /// Set for scheduled notifications, so a repeated cron run can't create the same one twice.
+  dedupeKey String?   @unique
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// A URL an admin registered to receive signed event deliveries.
+model WebhookEndpoint {
+  id          String            @id @default(cuid())
+  url         String
+  description String?
+  /// Comma-separated event types, e.g. "invoice.sent,payment.received".
+  events      String
+  /// HMAC-SHA256 signing secret. Stored as-is because signing needs it; shown to the admin once.
+  secret      String
+  active      Boolean           @default(true)
+  createdById String?
+  createdBy   User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  deliveries  WebhookDelivery[]
+}
+
+/// One event queued for one endpoint. Every attempt is logged in WebhookAttempt.
+model WebhookDelivery {
+  id             String           @id @default(cuid())
+  endpointId     String
+  endpoint       WebhookEndpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  /// "evt_..." and the same on every attempt, so a receiver can drop duplicates.
+  eventId        String
+  eventType      String
+  /// The exact JSON body that's signed and sent.
+  payload        String
+  /// "PENDING" | "SUCCEEDED" | "FAILED" (gave up after the last retry)
+  status         String           @default("PENDING")
+  attempts       Int              @default(0)
+  nextAttemptAt  DateTime?
+  lastAttemptAt  DateTime?
+  lastStatusCode Int?
+  lastError      String?
+  createdAt      DateTime         @default(now())
+  attemptLog     WebhookAttempt[]
+
+  @@index([status, nextAttemptAt])
+  @@index([endpointId, createdAt])
+}
+
+model WebhookAttempt {
+  id         String          @id @default(cuid())
+  deliveryId String
+  delivery   WebhookDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  attempt    Int
+  statusCode Int?
+  error      String?
+  durationMs Int
+  createdAt  DateTime        @default(now())
+
+  @@index([deliveryId])
+  /// The daily attempt cap counts rows by time on every cron run.
+  @@index([createdAt])
+}
+
+/// A project's secret calendar-subscription link. One per
+/// project: resetting the link replaces the row, so the old URL stops working.
+model CalendarFeed {
+  id        String   @id @default(cuid())
+  projectId String   @unique
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Stored as-is (unlike API tokens): it only reads one project's schedule, which lives in this same database.
+  token     String   @unique
+  createdAt DateTime @default(now())
+}
+
+/// A read-only link to one project's run-of-show, for the DJ and crew on the night.
+/// Like API tokens, only the SHA-256 of the token is stored; the link is shown once.
+model CrewLink {
+  id          String    @id @default(cuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Who it's for, e.g. "DJ: Marcus"
+  name        String
+  tokenHash   String    @unique
+  /// The token's first characters, to tell links apart.
+  prefix      String
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  lastUsedAt  DateTime?
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@index([projectId])
+}
+
+/// What this database is: one row, key
+/// `environment`, value `demo` or `production`. Written once by a provisioning
+/// command (README, Run it locally), never by a migration or by app code.
+/// resetDemoData() refuses to run unless it reads `demo`.
+model Meta {
+  key   String @id
+  value String
+}
+
+/// One row per delivery, including retries. Unverified bodies supply no fields.
+model StripeWebhookLog {
+  id         Int      @id @default(autoincrement())
+  receivedAt DateTime @default(now())
+  eventId    String?
+  type       String?
+  verified   Boolean
+  result     String
+}

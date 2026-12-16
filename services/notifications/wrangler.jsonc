@@ -1,0 +1,19 @@
+// The notifications service. Private: no workers.dev URL and no
+// routes; only the portal's NOTIFICATIONS service binding can call it. It sends outgoing webhooks
+// to admin-registered https URLs and runs one Cron Trigger (the Free plan allows 5 per account).
+// Free plan: service bindings "don't increase costs"; D1 fails instead of billing.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "client-portal-notifications",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "client-portal-demo", "database_id": "<your-d1-database-id>" }
+  ],
+  // Every 5 minutes: webhook retries and "milestone due" reminders.
+  "triggers": { "crons": ["*/5 * * * *"] }
+  // Local development only: WEBHOOKS_ALLOW_LOCAL=1 in services/notifications/.dev.vars lets
+  // webhooks go to http://localhost (scripts/webhook-receiver.mjs). Never set it in production.
+}

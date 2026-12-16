@@ -1,0 +1,16 @@
+// The files service. Private: no workers.dev URL and no routes;
+// only the portal's FILES service binding can call it. It owns the KV namespace of uploads
+// and reads the portal's D1 database only to count usage for the storage caps.
+// Free plan: service bindings "don't increase costs"; KV and D1 fail instead of billing.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "client-portal-files",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    { "binding": "DB", "database_name": "client-portal-demo", "database_id": "<your-d1-database-id>" }
+  ],
+  "kv_namespaces": [{ "binding": "PORTAL_FILES", "id": "<your-kv-namespace-id>" }]
+}

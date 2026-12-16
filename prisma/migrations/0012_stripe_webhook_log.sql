@@ -1,0 +1,8 @@
+CREATE TABLE "StripeWebhookLog" (
+  "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "eventId" TEXT,
+  "type" TEXT,
+  "verified" BOOLEAN NOT NULL,
+  "result" TEXT NOT NULL
+);

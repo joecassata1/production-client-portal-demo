@@ -1,0 +1,10 @@
+// Bindings for the Vitest suite (test/setup.ts). Local-only, in-memory: getPlatformProxy
+// builds a throwaway D1 and KV per test file, so tests never touch the demo database.
+{
+  "name": "client-portal-test",
+  "compatibility_date": "2026-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "portal-test", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "kv_namespaces": [{ "binding": "PORTAL_FILES", "id": "test-portal-files" }]
+  // The PAYMENTS, FILES, and NOTIFICATIONS service bindings are added in test/db.ts (the services' real code, in-process).
+}
